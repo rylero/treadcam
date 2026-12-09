@@ -1,0 +1,8 @@
+.venv/
+tests/out/
+__pycache__/
+*.fit
+*.MOV
+*.mp4
+*.pace.csv
+roi_*.jpg

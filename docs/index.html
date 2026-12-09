@@ -1,0 +1,378 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#101418">
+<title>Treadcam</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@500;700&display=swap">
+<style>
+/* Layout: one column, media on top, treadmill readout as a console strip, controls at thumb height. */
+:root {
+  --bg: #101418; --panel: #182027; --line: #2a343d; --fg: #e8eef2; --dim: #8a99a6;
+  --accent: #ffb020; --ok: #3ccf7c; --bad: #ff5d5d;
+  --body: "Barlow", system-ui, -apple-system, sans-serif;
+  --num: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
+  color-scheme: dark;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; background: var(--bg); color: var(--fg); font: 16px/1.4 var(--body); }
+body { padding: env(safe-area-inset-top) max(12px, env(safe-area-inset-right)) env(safe-area-inset-bottom) max(12px, env(safe-area-inset-left)); }
+main { max-width: 720px; margin: 0 auto; display: flex; flex-direction: column; gap: 12px; padding-block: 10px 24px; }
+header { display: flex; align-items: center; justify-content: space-between; }
+h1 { font: 700 1.4rem var(--num); letter-spacing: .06em; text-transform: uppercase; margin: 0; }
+h1 span { color: var(--accent); }
+.chip { font: 600 .75rem var(--body); letter-spacing: .08em; text-transform: uppercase; padding: 4px 10px; border-radius: 99px; background: var(--panel); color: var(--dim); border: 1px solid var(--line); }
+.chip.live { color: var(--bg); background: var(--ok); border-color: var(--ok); }
+section { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; padding: 10px; }
+.label { font: 600 .7rem var(--body); letter-spacing: .1em; text-transform: uppercase; color: var(--dim); }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+input, select, button { font: 500 1rem var(--body); border-radius: 8px; border: 1px solid var(--line); background: var(--bg); color: var(--fg); padding: 10px 12px; min-height: 44px; }
+input { flex: 1; min-width: 0; }
+button { cursor: pointer; background: var(--line); }
+button.primary { background: var(--accent); color: #111; border-color: var(--accent); font-weight: 600; }
+button.danger { background: transparent; color: var(--bad); border-color: var(--bad); }
+button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.yt-wrap { position: relative; aspect-ratio: 16/9; background: #000; border-radius: 8px; overflow: hidden; margin-top: 8px; }
+.yt-wrap > * { position: absolute; inset: 0; width: 100%; height: 100%; }
+.yt-empty { display: grid; place-items: center; color: var(--dim); font-size: .9rem; text-align: center; padding: 16px; }
+.console { display: grid; grid-template-columns: 1.4fr 1fr 1fr; gap: 1px; background: var(--line); border-radius: 10px; overflow: hidden; border: 1px solid var(--line); }
+.console div { background: var(--panel); padding: 8px 10px; }
+.big { font: 700 clamp(2.2rem, 11vw, 3.6rem)/1 var(--num); font-variant-numeric: tabular-nums; }
+.big small { font-size: .4em; color: var(--dim); font-weight: 500; margin-left: 2px; }
+.mid { font: 700 clamp(1.5rem, 7vw, 2.2rem)/1.1 var(--num); font-variant-numeric: tabular-nums; }
+#setupCanvas { width: 100%; height: auto; display: block; border-radius: 8px; touch-action: none; background: #000; margin-top: 8px; }
+.thumb { display: flex; gap: 10px; align-items: center; }
+#cropCanvas { height: 40px; max-width: 50%; border-radius: 4px; background: #fff; }
+.muted { color: var(--dim); font-size: .85rem; }
+.err { color: var(--bad); }
+video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+details summary { cursor: pointer; color: var(--dim); font-size: .85rem; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1>Tread<span>cam</span></h1>
+    <span id="chip" class="chip">idle</span>
+  </header>
+
+  <section aria-label="Video player">
+    <form id="ytForm" class="row">
+      <input id="ytUrl" type="url" inputmode="url" placeholder="Paste a YouTube link or playlist" autocomplete="off">
+      <button type="submit">Play</button>
+    </form>
+    <div class="yt-wrap"><div id="yt" class="yt-empty">Paste a YouTube link to watch while you run.</div></div>
+  </section>
+
+  <div class="console" aria-live="polite">
+    <div><div class="label">Pace</div><div class="big" id="pace">--:--<small id="paceUnit">/mi</small></div></div>
+    <div><div class="label">Distance</div><div class="mid" id="dist">0.00</div><div class="muted" id="distUnit">mi</div></div>
+    <div><div class="label">Time</div><div class="mid" id="elapsed">0:00</div><div class="muted" id="reads">—</div></div>
+  </div>
+
+  <section id="camSection" aria-label="Treadmill camera">
+    <div id="stepCamera">
+      <div class="row">
+        <button id="btnCam" class="primary">Start camera</button>
+        <label class="muted" for="unit">Screen shows</label>
+        <select id="unit">
+          <option value="min_mi">min/mile</option><option value="min_km">min/km</option>
+          <option value="mph">mph</option><option value="kmh">km/h</option>
+        </select>
+      </div>
+      <p class="muted" style="margin:8px 0 0">Point the phone at the treadmill screen, then drag a box around the pace number.</p>
+      <details style="margin-top:8px"><summary>Test with a video file instead</summary>
+        <input id="fileIn" type="file" accept="video/*" style="margin-top:8px;width:100%">
+      </details>
+    </div>
+    <div id="stepBox" hidden>
+      <canvas id="setupCanvas"></canvas>
+      <div class="row" style="margin-top:8px">
+        <span class="muted" id="testRead">Drag a box around the pace number.</span>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <button id="btnTest">Test read</button>
+        <button id="btnStart" class="primary" disabled>Start run</button>
+      </div>
+    </div>
+    <div id="stepRun" hidden>
+      <div class="thumb">
+        <canvas id="cropCanvas"></canvas>
+        <div><div class="label">Reading</div><div id="rawRead" class="mid">…</div></div>
+      </div>
+      <div class="row" style="margin-top:10px">
+        <button id="btnAdjust">Adjust box</button>
+        <button id="btnStop" class="danger">Finish run</button>
+      </div>
+    </div>
+    <div id="stepDone" hidden>
+      <p id="summary" style="margin:0 0 8px"></p>
+      <div class="row">
+        <button id="btnShare" class="primary">Share CSV</button>
+        <button id="btnNew">New run</button>
+      </div>
+      <p class="muted" style="margin:8px 0 0">On your PC: <code>python -m treadcam fix activity.zip --csv run.csv</code></p>
+    </div>
+    <p id="msg" class="muted" style="margin:8px 0 0" role="status"></p>
+  </section>
+  <video id="video" playsinline muted></video>
+</main>
+
+<script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
+<script src="core.js"></script>
+<script>
+"use strict";
+const $ = (id) => document.getElementById(id);
+const store = {
+  get(k) { try { return JSON.parse(localStorage.getItem("treadcam." + k)); } catch { return null; } },
+  set(k, v) { try { localStorage.setItem("treadcam." + k, JSON.stringify(v)); } catch {} },
+  del(k) { try { localStorage.removeItem("treadcam." + k); } catch {} },
+};
+
+const state = {
+  unit: store.get("unit") || "min_mi",
+  roi: store.get("roi"),          // {x,y,w,h} in video pixels
+  samples: [], running: false, source: null, fileMode: false, fileStart: 0,
+  ocrBusy: false, lastSig: null, lastText: "", lastOcrT: 0, wake: null,
+};
+const video = $("video");
+let worker = null;
+
+function show(step) { for (const s of ["stepCamera", "stepBox", "stepRun", "stepDone"]) $(s).hidden = s !== step; }
+function msg(t, isErr) { $("msg").textContent = t || ""; $("msg").className = isErr ? "err" : "muted"; }
+function chip(t, live) { $("chip").textContent = t; $("chip").className = "chip" + (live ? " live" : ""); }
+
+$("unit").value = state.unit;
+$("unit").onchange = () => { state.unit = $("unit").value; store.set("unit", state.unit); updateUnits(); };
+function updateUnits() {
+  const metric = state.unit === "min_km" || state.unit === "kmh";
+  $("paceUnit").textContent = TC.UNITS[state.unit].label;
+  $("distUnit").textContent = metric ? "km" : "mi";
+}
+updateUnits();
+
+// ---------- OCR
+async function getWorker() {
+  if (worker) return worker;
+  msg("Loading text reader (first time only, ~5 MB)…");
+  worker = await Tesseract.createWorker("eng");
+  await worker.setParameters({ tessedit_char_whitelist: "0123456789:.-", tessedit_pageseg_mode: "7" });
+  msg("");
+  return worker;
+}
+
+const crop = $("cropCanvas"), cropCtx = crop.getContext("2d", { willReadFrequently: true });
+function grabCrop() {
+  const r = state.roi, H = 64, W = Math.max(16, Math.round(r.w / r.h * H));
+  crop.width = W; crop.height = H;
+  cropCtx.drawImage(video, r.x, r.y, r.w, r.h, 0, 0, W, H);
+  const img = cropCtx.getImageData(0, 0, W, H);
+  return { img, sig: TC.grey(img.data, W, H) };
+}
+async function ocrCrop(img) {
+  const bin = new ImageData(TC.binarize(img.data, img.width, img.height), img.width, img.height);
+  cropCtx.putImageData(bin, 0, 0);
+  const w = await getWorker();
+  const { data } = await w.recognize(crop);
+  return data.text.trim();
+}
+
+// ---------- camera / file
+async function startCamera() {
+  try {
+    const s = await navigator.mediaDevices.getUserMedia({
+      audio: false, video: { facingMode: { ideal: "environment" }, width: { ideal: 1280 }, height: { ideal: 720 } },
+    });
+    state.source = s; state.fileMode = false;
+    video.srcObject = s; await video.play();
+    return true;
+  } catch (e) {
+    msg("Camera blocked: " + e.message + ". Allow camera access for this site in Settings › Safari.", true);
+    return false;
+  }
+}
+$("btnCam").onclick = async () => {
+  getWorker().catch((e) => msg("Text reader failed to load: " + e.message, true));
+  if (await startCamera()) enterBox();
+};
+$("fileIn").onchange = async () => {
+  const f = $("fileIn").files[0]; if (!f) return;
+  video.srcObject = null; video.src = URL.createObjectURL(f); video.loop = false;
+  state.fileMode = true; await video.play().catch(() => {}); video.pause();
+  getWorker().catch((e) => msg("Text reader failed to load: " + e.message, true));
+  enterBox();
+};
+
+// ---------- box selection
+const sc = $("setupCanvas"), sctx = sc.getContext("2d");
+let drawing = null, rafId = 0;
+function enterBox() {
+  show("stepBox"); chip("set up");
+  const loop = () => {
+    if (video.videoWidth) {
+      if (sc.width !== video.videoWidth) { sc.width = video.videoWidth; sc.height = video.videoHeight; }
+      sctx.drawImage(video, 0, 0);
+      const r = drawing || state.roi;
+      if (r) {
+        sctx.lineWidth = Math.max(3, sc.width / 250); sctx.strokeStyle = "#ffb020";
+        sctx.strokeRect(r.x, r.y, r.w, r.h);
+      }
+    }
+    if (!$("stepBox").hidden) rafId = requestAnimationFrame(loop);
+  };
+  cancelAnimationFrame(rafId); loop();
+  $("btnStart").disabled = !state.roi;
+}
+function toVideo(e) {
+  const b = sc.getBoundingClientRect();
+  return { x: (e.clientX - b.left) / b.width * sc.width, y: (e.clientY - b.top) / b.height * sc.height };
+}
+sc.addEventListener("pointerdown", (e) => { sc.setPointerCapture(e.pointerId); const p = toVideo(e); drawing = { x0: p.x, y0: p.y, x: p.x, y: p.y, w: 0, h: 0 }; });
+sc.addEventListener("pointermove", (e) => {
+  if (!drawing) return; const p = toVideo(e);
+  Object.assign(drawing, { x: Math.min(drawing.x0, p.x), y: Math.min(drawing.y0, p.y), w: Math.abs(p.x - drawing.x0), h: Math.abs(p.y - drawing.y0) });
+});
+sc.addEventListener("pointerup", () => {
+  if (drawing && drawing.w > 10 && drawing.h > 6) {
+    state.roi = { x: Math.round(drawing.x), y: Math.round(drawing.y), w: Math.round(drawing.w), h: Math.round(drawing.h) };
+    store.set("roi", state.roi); $("btnStart").disabled = false; testRead();
+  }
+  drawing = null;
+});
+async function testRead() {
+  if (!state.roi) return;
+  $("testRead").textContent = "Reading…";
+  try {
+    const { img } = grabCrop(); const text = await ocrCrop(img);
+    const v = TC.parseSpeed(text, state.unit);
+    $("testRead").textContent = v != null ? `Read "${text}" → ${TC.fmtPace(v, state.unit)} ${TC.UNITS[state.unit].label}. Looks right? Start run.`
+      : `Read "${text || "nothing"}". Not a ${TC.UNITS[state.unit].kind}: tighten the box around just the number.`;
+  } catch (e) { $("testRead").textContent = "Read failed: " + e.message; }
+}
+$("btnTest").onclick = testRead;
+
+// ---------- run loop
+async function wakeLock() {
+  try { state.wake = await navigator.wakeLock?.request("screen"); } catch {}
+}
+$("btnStart").onclick = async () => {
+  show("stepRun"); chip("logging", true);
+  if (!state.running) {
+    state.samples = []; state.lastSig = null; state.runStart = Date.now();
+    if (state.fileMode) { state.fileStart = Date.now(); video.currentTime = 0; }
+  }
+  if (state.fileMode) video.play();
+  state.running = true; wakeLock(); tick();
+};
+$("btnAdjust").onclick = () => enterBox();
+$("btnStop").onclick = finish;
+
+function sampleTime() { return state.fileMode ? state.fileStart + video.currentTime * 1000 : Date.now(); }
+
+async function tick() {
+  if (!state.running) return;
+  const due = Date.now() + 1000;
+  if (!$("stepRun").hidden && video.readyState >= 2 && !(state.fileMode && video.ended)) {
+    const t = sampleTime();
+    const { img, sig } = grabCrop();
+    const changed = TC.changedFraction(sig, state.lastSig) > 0.005 || t - state.lastOcrT > 15000;
+    let text = state.lastText;
+    if (changed && !state.ocrBusy) {
+      state.ocrBusy = true;
+      try { text = await ocrCrop(img); state.lastSig = sig; state.lastText = text; state.lastOcrT = t; }
+      catch (e) { msg("Read error: " + e.message, true); }
+      state.ocrBusy = false;
+    }
+    const v = TC.parseSpeed(text, state.unit);
+    state.samples.push({ t, raw: text, v });
+    render(text, v);
+    if (state.samples.length % 10 === 0) store.set("session", { unit: state.unit, samples: state.samples });
+  }
+  if (state.fileMode && video.ended) return finish();
+  setTimeout(tick, Math.max(0, due - Date.now()));
+}
+
+function render(text, v) {
+  const s = state.samples, metric = state.unit === "min_km" || state.unit === "kmh";
+  const recent = TC.clean(s.slice(-5).map((x) => x.v)).filter((x) => x != null).pop();
+  $("pace").firstChild.textContent = TC.fmtPace(recent ?? v ?? 0, state.unit);
+  $("dist").textContent = (TC.distance(s) / (metric ? 1000 : 1609.344)).toFixed(2);
+  const secs = s.length ? Math.round((s[s.length - 1].t - s[0].t) / 1000) : 0;
+  $("elapsed").textContent = secs >= 3600 ? `${Math.floor(secs / 3600)}:${String(Math.floor(secs / 60) % 60).padStart(2, "0")}:${String(secs % 60).padStart(2, "0")}` : `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`;
+  const ok = s.filter((x) => x.v != null).length;
+  $("reads").textContent = `${Math.round(100 * ok / s.length)}% read`;
+  $("rawRead").textContent = text || "?";
+  $("rawRead").style.color = v == null ? "var(--bad)" : "";
+}
+
+function finish() {
+  state.running = false; video.pause();
+  state.wake?.release?.().catch(() => {});
+  store.set("session", { unit: state.unit, samples: state.samples, done: true });
+  showDone(state.samples, state.unit);
+}
+function showDone(samples, unit) {
+  show("stepDone"); chip("done");
+  const metric = unit === "min_km" || unit === "kmh";
+  const d = TC.distance(samples) / (metric ? 1000 : 1609.344);
+  const mins = samples.length ? (samples[samples.length - 1].t - samples[0].t) / 60000 : 0;
+  const ok = samples.filter((x) => x.v != null).length;
+  $("summary").textContent = `${d.toFixed(2)} ${metric ? "km" : "mi"} in ${Math.round(mins)} min · ${samples.length ? Math.round(100 * ok / samples.length) : 0}% of seconds read.`;
+}
+
+$("btnShare").onclick = async () => {
+  const sess = store.get("session") || { samples: state.samples };
+  const csv = TC.toCSV(sess.samples);
+  const d = new Date(sess.samples[0]?.t || Date.now());
+  const name = `treadcam-${d.toISOString().slice(0, 16).replace(/[:T]/g, "-")}.csv`;
+  const file = new File([csv], name, { type: "text/csv" });
+  try {
+    if (navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return; }
+  } catch (e) { if (e.name === "AbortError") return; }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(file); a.download = name; a.click();
+};
+$("btnNew").onclick = () => { store.del("session"); state.samples = []; show(state.source || state.fileMode ? "stepBox" : "stepCamera"); if (state.source || state.fileMode) enterBox(); else chip("idle"); };
+
+// iOS stops the camera when Safari leaves the screen; resume when back.
+document.addEventListener("visibilitychange", async () => {
+  if (document.visibilityState !== "visible") return;
+  if (state.running) wakeLock();
+  if (!state.fileMode && state.source && state.source.getVideoTracks().every((t) => t.readyState === "ended")) {
+    if (await startCamera()) msg("Camera resumed. Seconds while Safari was in the background were not logged.");
+  }
+});
+
+// Unfinished run from a crash or reload
+(() => {
+  const s = store.get("session");
+  if (s && s.samples?.length) { state.unit = s.unit || state.unit; showDone(s.samples, state.unit); msg("Restored your last run."); }
+})();
+
+// ---------- YouTube
+let ytPlayer = null, ytReady = null;
+function loadYT() {
+  if (ytReady) return ytReady;
+  ytReady = new Promise((res) => { window.onYouTubeIframeAPIReady = res; });
+  const s = document.createElement("script"); s.src = "https://www.youtube.com/iframe_api"; document.head.appendChild(s);
+  return ytReady;
+}
+async function playYT(url) {
+  const p = TC.parseYouTube(url);
+  if (!p) { msg("That doesn't look like a YouTube link.", true); return; }
+  store.set("yt", url); await loadYT();
+  const vars = { playsinline: 1, rel: 0, modestbranding: 1 };
+  if (p.list) Object.assign(vars, { listType: "playlist", list: p.list });
+  if (ytPlayer) {
+    p.list && !p.videoId ? ytPlayer.loadPlaylist({ list: p.list, listType: "playlist" }) : ytPlayer.loadVideoById(p.videoId);
+    return;
+  }
+  ytPlayer = new YT.Player("yt", { videoId: p.videoId, playerVars: vars, events: { onReady: (e) => e.target.playVideo() } });
+}
+$("ytForm").onsubmit = (e) => { e.preventDefault(); playYT($("ytUrl").value); };
+$("ytUrl").value = store.get("yt") || "";
+</script>
+</body>
+</html>

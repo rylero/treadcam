@@ -1,0 +1,5 @@
+fit-tool
+rapidocr-onnxruntime
+opencv-python-headless
+numpy
+requests
