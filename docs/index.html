@@ -12,7 +12,7 @@
 /* Layout: one column, media on top, treadmill readout as a console strip, controls at thumb height. */
 :root {
   --bg: #101418; --panel: #182027; --line: #2a343d; --fg: #e8eef2; --dim: #8a99a6;
-  --accent: #ffb020; --ok: #3ccf7c; --bad: #ff5d5d;
+  --accent: #ffb020; --ok: #3ccf7c; --bad: #ff5d5d; --sp: #1ed760;
   --body: "Barlow", system-ui, -apple-system, sans-serif;
   --num: "Barlow Condensed", "Arial Narrow", system-ui, sans-serif;
   color-scheme: dark;
@@ -50,6 +50,17 @@ button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px s
 .err { color: var(--bad); }
 video { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
 details summary { cursor: pointer; color: var(--dim); font-size: .85rem; }
+button.sp { background: var(--sp); border-color: var(--sp); color: #0b1a10; }
+.sp-player { display: grid; grid-template-columns: auto 1fr; gap: 10px; align-items: center; }
+#spArt { border-radius: 6px; width: 56px; height: 56px; object-fit: cover; }
+.sp-info { min-width: 0; }
+.sp-title { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-artist { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.sp-track { height: 4px; background: var(--line); border-radius: 2px; margin-top: 6px; overflow: hidden; }
+#spBar { height: 100%; width: 0; background: var(--sp); transition: width 1s linear; }
+.sp-ctl { grid-column: 1 / -1; display: grid; grid-template-columns: 1fr 1.4fr 1fr; gap: 8px; }
+.sp-ctl button { font-size: 1.3rem; min-height: 52px; }
+a { color: var(--accent); }
 </style>
 </head>
 <body>
@@ -65,6 +76,38 @@ details summary { cursor: pointer; color: var(--dim); font-size: .85rem; }
       <button type="submit">Play</button>
     </form>
     <div class="yt-wrap"><div id="yt" class="yt-empty">Paste a YouTube link to watch while you run.</div></div>
+  </section>
+
+  <section aria-label="Spotify">
+    <div id="spConnect">
+      <div class="row">
+        <button id="spLogin" class="primary sp">Connect Spotify</button>
+        <span class="muted">Controls the Spotify app while you run.</span>
+      </div>
+      <details id="spSetup" style="margin-top:8px"><summary>One-time setup</summary>
+        <ol class="muted" style="padding-left:20px;margin:8px 0">
+          <li>Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a> and tap <b>Create app</b>.</li>
+          <li>Use any name. For <b>Redirect URI</b> add <code id="spRedirect"></code> <button id="spCopy" type="button" style="min-height:32px;padding:4px 10px">Copy</button></li>
+          <li>Tick <b>Web API</b>, then save. Copy the app's <b>Client ID</b> into the box below.</li>
+        </ol>
+        <div class="row"><input id="spClient" placeholder="Client ID" autocomplete="off" spellcheck="false" aria-label="Spotify Client ID"></div>
+      </details>
+    </div>
+    <div id="spPlayer" class="sp-player" hidden>
+      <img id="spArt" alt="" width="56" height="56" hidden>
+      <div class="sp-info">
+        <div id="spTitle" class="sp-title">Nothing playing</div>
+        <div id="spArtist" class="muted sp-artist"></div>
+        <div class="sp-track"><div id="spBar"></div></div>
+        <div class="row" style="justify-content:space-between;margin-top:2px"><span id="spTime" class="muted"></span><a href="#" id="spLogout" class="muted">Disconnect</a></div>
+      </div>
+      <div class="sp-ctl">
+        <button id="spPrev" aria-label="Previous">⏮</button>
+        <button id="spPlay" class="primary sp" aria-label="Play">▶</button>
+        <button id="spNext" aria-label="Next">⏭</button>
+      </div>
+    </div>
+    <p id="spMsg" class="muted" style="margin:6px 0 0" role="status"></p>
   </section>
 
   <div class="console" aria-live="polite">
@@ -123,6 +166,7 @@ details summary { cursor: pointer; color: var(--dim); font-size: .85rem; }
 
 <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js"></script>
 <script src="core.js"></script>
+<script src="spotify.js" defer></script>
 <script>
 "use strict";
 const $ = (id) => document.getElementById(id);
@@ -139,6 +183,7 @@ const state = {
   ocrBusy: false, lastSig: null, lastText: "", lastOcrT: 0, wake: null,
 };
 const video = $("video");
+window.treadcamRunning = () => state.running;
 let worker = null;
 
 function show(step) { for (const s of ["stepCamera", "stepBox", "stepRun", "stepDone"]) $(s).hidden = s !== step; }
